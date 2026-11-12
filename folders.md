@@ -969,7 +969,7 @@ The user can be `anyone`, a local email address, or an MDaemon Group. Groups are
 |-----------|------|----------|-------------|
 | `id` | number | Yes | Folder ID |
 | `acl` | array | Yes | Array of user ACL objects |
-| `apply_to_subs` | number | No | Set to `1` to apply settings to all sub folders |
+| `apply_to_subs` | number | No | Set to `1` to apply settings to all sub folders. A sub folder the user cannot administer keeps its own settings. |
 
 **Example Request**
 
@@ -1031,7 +1031,8 @@ Content-Type: application/json
 
 | Status | Error | Description |
 |--------|-------|-------------|
-| 400 | `InvalidParameter` | Invalid `id` parameter |
+| 400 | `InvalidParameter` | Invalid `id` parameter, or the user cannot administer the folder |
+| 400 | `InvalidParameter` | `acl` is not an array (`"parameter": "acl"`); nothing is saved |
 | 401 | Unauthorized | Authentication required |
 | 404 | Not Found | Folder not found |
 

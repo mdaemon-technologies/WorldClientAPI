@@ -89,8 +89,12 @@
         }
     ],
     "permissions": {
+        "can_create": boolean,
+        "can_insert": boolean,
+        "can_delete": boolean,
         "can_edit": boolean,
-        "can_delete": boolean
+        "can_read": boolean,
+        "can_write": boolean
     }
 }
 ```
@@ -119,7 +123,8 @@
 | companies | string | Associated companies |
 | recurrence | object | Returned when the task is recurring (detailed below) |
 | attachments | array | Array of attachment objects |
-| permissions | object | User permissions for this task |
+| attachments.id | number | The attachment's position among the task's files, starting at 1. Deleting an attachment renumbers the ones after it. A link attachment, or one with no file name, is not listed but keeps its place, so the numbers can have gaps. |
+| permissions | object | The user's rights in the task's folder, not per task. `can_edit` means write and delete. |
 
 *failure*
 
@@ -419,6 +424,7 @@ or
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
+| id | number | task_id |
 | download | number | attachment_id (deprecated) |
 
 **Responses**
@@ -428,6 +434,8 @@ or
 Download begins
 
 *failure*
+
+The folder is checked first, and a failure there comes back as JSON before any download starts: `{"error": "InvalidParameter", "parameter": "folder"}` when the folder does not exist or is not a tasks folder, or `{"error": "InadequatePermissions"}` without `can_read`. Without `id` the request is not a download: it is answered as [All Tasks](#all-tasks). Otherwise:
 
 - `401 Unauthorized`
 - `404 Not Found`
@@ -469,11 +477,38 @@ or
 
 *success*
 
+The reply is an array. For a saved task (`id`), the files are added to the task at once and the reply is the task's whole attachment list:
+
 ```json
-{
-    "attachments": []
-}
+[
+    {
+        "name": string,
+        "mime_type": string,
+        "size": number,
+        "id": number
+    }
+]
 ```
+
+For a new task (`new=1`), the files are held on the server and the reply lists only the files just uploaded. Send them as `attachments` when you [create the task](#create-task).
+
+```json
+[
+    {
+        "name": string,
+        "size": number,
+        "temp": string,
+        "mime_type": string
+    }
+]
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| id | number | The attachment's position, as in [Single Task](#single-task) |
+| temp | string | Temporary file name on the server; it can be used once |
+
+One request can carry several files. A saved task needs `can_edit` on the folder (write and delete); a new task needs `can_insert`.
 
 *failure*
 
@@ -482,6 +517,10 @@ or
     "error": string
 }
 ```
+
+`error` is a message in the user's language when the user lacks the right, or a file is larger than the size limit, has a blocked type or is refused by the virus scan. Otherwise it is `InternalError` (for example, a file with no name, or a task that cannot be read or saved). The first refused file fails the whole request: nothing is added to a saved task, and for a new task the files before it are not returned.
+
+A request with no file part returns `{}` for a new task, and `InternalError` for a saved task.
 
 **Example Request**
 
@@ -623,6 +662,8 @@ copy={copy_to_this_folder_id}
 
 Adds the attachments from a message to a new task. When the task is saved, include the attachments list, and they will be included in the new task.
 
+This works only with `new=1`. Sent for a saved task, it attaches nothing and the reply is an error. The user needs read access to the mail folder.
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -666,9 +707,22 @@ or
 ```json
 {
     "error": "MissingParameter",
-    "parameter": "mail_folder_id"
+    "parameter": string
 }
 ```
+
+`parameter` is `mail_folder_id` when it is missing, names no folder, or names a folder that is not a mail folder, and `message_id` when that is missing or `0`.
+
+or
+
+```json
+{
+    "error": "InvalidParameter",
+    "parameter": "message_id"
+}
+```
+
+when the mail folder has no message with that id.
 
 or
 
@@ -677,6 +731,31 @@ or
     "error": "InadequatePermissions"
 }
 ```
+
+*partial*
+
+When some of the message's attachments are refused, the reply is an object instead of an array. It names the first refusal and lists the attachments that were attached.
+
+```json
+{
+    "error": string,
+    "error_message": string,
+    "attachments": [
+        {
+            "name": string,
+            "size": number,
+            "mime_type": string,
+            "temp": string
+        }
+    ]
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| error | string | `Oversized` (larger than the size limit), `ContentBlocked` (a blocked file type), otherwise `UploadRefused` (for example, removed by the virus scan) |
+| error_message | string | The reason, written for the user, when the server has one; not always present |
+| attachments | array | The attachments that were attached, as in the success response; may be empty |
 
 **Example Request**
 
@@ -738,7 +817,7 @@ message_id={number}
 | recurrence:day_of_year | number | Day of year |
 | recurrence:occurrences | number | Number of occurrences |
 | recurrence:sliding | boolean | Sliding recurrence |
-| attachments | string | URI encoded attachments array (returned by upload requests with new=1) |
+| attachments | array or string | The objects returned by Upload Attachment or Attach Message Attachments with `new=1`, as a JSON array or as that array in a JSON string. Each `temp` can be used once. An entry whose `temp` is empty, 32 characters or longer, or contains `\ / : * ? " < > \|` is skipped. |
 
 If sending a `Request={base_64_encoded_json_string}` or a JSON body you can send `{"recurrence":{"start":string,"end":string, ...}}`
 
@@ -1040,7 +1119,7 @@ DELETE /WorldClientAPI/tasks/{folder_id}/task/{task_id}/occurrence?session={sess
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | id | number | task_id |
-| attachment | number | attachment_id |
+| attachment | number | attachment_id, the `id` of one of the task's attachments; the first is 1 |
 
 **Responses**
 
@@ -1048,17 +1127,37 @@ DELETE /WorldClientAPI/tasks/{folder_id}/task/{task_id}/occurrence?session={sess
 
 ```json
 {
-    "attachments": []
+    "success": true,
+    "attachments": [
+        {
+            "name": string,
+            "mime_type": string,
+            "size": number,
+            "id": number
+        }
+    ]
 }
 ```
+
+`attachments` lists the task's remaining attachments. Those after the deleted one move down a place, so their `id`s change. Needs `can_edit` on the folder (write and delete).
 
 *failure*
 
 ```json
 {
-    "error": string
+    "error": string,
+    "parameter": string,
+    "error_message": string
 }
 ```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| error | string | `InvalidParameter` when `attachment` is missing, is not a whole number, or is not the id of one of the task's attachments; otherwise the reason |
+| parameter | string | The parameter the error is about, when there is one; `attachment` with `InvalidParameter` |
+| error_message | string | When the task has no attachment with that id, the reason, written for the user |
+
+Nothing is deleted when the request fails.
 
 **Example Request**
 

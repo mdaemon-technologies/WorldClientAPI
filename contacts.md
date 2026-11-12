@@ -168,7 +168,11 @@ address_book={address_book_name or folder_id}
   ],
   "folder": 0,
   "permissions": {
+    "can_read": true,
+    "can_create": true,
+    "can_insert": true,
     "can_edit": true,
+    "can_write": true,
     "can_delete": true
   }
 }
@@ -199,8 +203,9 @@ address_book={address_book_name or folder_id}
 | `notes_html` | string | HTML formatted notes (appears in X-ALT-NOTE field of vCard) |
 | `picture` | string | Base64 encoded image string |
 | `attachments` | array | Contact attachments |
+| `attachments.id` | number | The attachment's position among the contact's files, starting at 1. Deleting an attachment renumbers the ones after it. A link attachment, or one with no file name, is not listed but keeps its place, so the numbers can have gaps. |
 | `folder` | number | Folder ID |
-| `permissions` | object | User permissions for this contact |
+| `permissions` | object | The user's rights in the contact's folder, not per contact. `can_edit` means write and delete. |
 
 **Group Contact Response**
 
@@ -620,6 +625,8 @@ Download begins.
 
 **Response - Failure**
 
+The folder is checked first, and a failure there comes back as JSON before any download starts: `{"error": "InvalidParameter", "parameter": "folder"}` when the folder does not exist or is not a contacts folder, or `{"error": "InadequatePermissions"}` without `can_read`. Without `id` the request is not a download: it is answered as [All Contacts](#all-contacts). Otherwise:
+
 | Status Code | Description |
 |-------------|-------------|
 | 401 | Unauthorized |
@@ -1034,13 +1041,20 @@ GET /WorldClientAPI/contacts/pictures?session={session_id}&contact={contact_emai
 
 > **Note:** When the contact is sent to the server, the attachments will be added to the contact.
 
+For an existing contact the files are added at once and the reply is the contact's whole attachment list; `id` is the attachment's position, as in [Single Contact](#single-contact). For a new contact the reply lists only the files just uploaded, and each `temp` can be used once. A saved contact needs `can_edit` on the folder (write and delete); a new contact needs `can_insert`.
+
 **Response - Failure**
 
 ```json
 {
+  "permissions": {...},
   "error": "string"
 }
 ```
+
+`error` is a message in the user's language when the user lacks the right, or a file is larger than the size limit, has a blocked type or is refused by the virus scan. Otherwise it is `InternalError`. The first refused file fails the whole request: nothing is added to a saved contact, and for a new contact the files before it are not returned.
+
+A request with no file part returns only `{"permissions": {...}}`.
 
 **Example Requests**
 
@@ -1068,25 +1082,29 @@ The uploaded picture is not saved to a contact until the `create` or `update` re
 | `new` | number | Conditional | Set to `1` (for unsaved contacts) |
 | `picture` | number | Yes | Set to `1` |
 
-> **Note:** `upload_picture=1` is deprecated. Only one file accepted.
+> **Note:** `upload_picture=1` is deprecated. Only the first file is read.
 
 **Response - Success**
 
 ```json
 {
+  "permissions": {...},
   "picture": "base64_encoded_string"
 }
 ```
 
-The picture can be used as `data:image/jpeg;base64` in CSS.
+A picture wider or taller than 90 pixels is scaled down to fit in 90 by 90, keeping its proportions. The result is JPEG, unless the file was a `.jpg` or `.jpeg` that needed no scaling, which is returned unchanged; either way it can be used as `data:image/jpeg;base64` in CSS. Nothing is saved, so a saved contact needs only read access; a new contact needs `can_insert`.
 
 **Response - Failure**
 
 ```json
 {
+  "permissions": {...},
   "error": "string"
 }
 ```
+
+`error` is a message when the file is not an image the server can read, or `InternalError` when no file was sent.
 
 **Example Requests**
 
@@ -1241,6 +1259,8 @@ or
 }
 ```
 
+`No vCard file found` is also returned when the uploaded file is not a vCard: its type is not `text/vcard` or `text/x-vcard` and its name does not end in `.vcf`. Only the first uploaded file is read.
+
 **Example Requests**
 
 ```http
@@ -1274,9 +1294,11 @@ Upload a CSV file using `multipart/form-data` with the name of the file input be
 
 ```json
 {
-  "error": "Error importing contacts"
+  "error": "There was an error importing your contacts"
 }
 ```
+
+The message is in the user's language. It is returned when no file is uploaded or the file cannot be imported.
 
 **Example Requests**
 
@@ -1338,7 +1360,7 @@ which becomes `web_addresses:0:type=business&web_addresses:0:address=https://myw
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `attachments` | string | No | URI encoded attachments array (returned by upload requests with new=1) |
+| `attachments` | array or string | No | The objects returned by Upload Attachment with `new=1`, as a JSON array or as that array in a JSON string. Each `temp` can be used once. An entry whose `temp` is empty, 32 characters or longer, or contains `\ / : * ? " < > \|` is skipped. |
 | `group` | boolean | No | Whether creating a group contact |
 
 If sending `Request={base64_encoded_json_string}` you can send:
@@ -1419,9 +1441,12 @@ If sending `Request={base64_encoded_json_string}` you can send:
 
 ```json
 {
-  "error": "string"
+  "error": "InvalidParameter",
+  "parameter": "id"
 }
 ```
+
+`InvalidParameter` with `parameter` `id` means there is no contact with that `id` in the folder (for example, it has been deleted). The contact is not created; to save it again, send it as a new contact (see Create Contact). Any other failure returns `InternalError`.
 
 **Example Requests**
 
@@ -1542,25 +1567,44 @@ This action is only useful for a saved contact. If there is no contact id, you w
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | string | Yes | Contact ID |
-| `attachment` | number | Yes | Attachment ID |
+| `attachment` | number | Yes | Attachment ID, the `id` of one of the contact's attachments; the first is 1 |
 
 **Response - Success**
 
 ```json
 {
-  "attachments": []
+  "permissions": {...},
+  "success": true,
+  "attachments": [
+    {
+      "name": "string",
+      "mime_type": "string",
+      "size": 0,
+      "id": 0
+    }
+  ]
 }
 ```
 
-Returns array of remaining attachments.
+`attachments` lists the contact's remaining attachments. Those after the deleted one move down a place, so their `id`s change. Needs `can_edit` on the folder (write and delete).
 
 **Response - Failure**
 
 ```json
 {
-  "error": "string"
+  "error": "string",
+  "parameter": "string",
+  "error_message": "string"
 }
 ```
+
+| Field | Description |
+|-------|-------------|
+| `error` | `InvalidParameter` when `attachment` is missing, is not a whole number, or is not the id of one of the contact's attachments; otherwise the reason |
+| `parameter` | The parameter the error is about, when there is one; `attachment` with `InvalidParameter` |
+| `error_message` | When the contact has no attachment with that id, the reason, written for the user |
+
+Nothing is deleted when the request fails.
 
 **Example Requests**
 

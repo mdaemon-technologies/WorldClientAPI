@@ -165,6 +165,14 @@ fetch("/WorldClientAPI/messages/1", {
 - Added Background Actions route, which performs read, flag, categories, snooze, spam
   and delete on a folder the user is not viewing without changing the session's current
   folder, page or search — [messages](messages.md#background-actions)
+- Deleting an attachment that is missing, is not a whole number, or is not one the item
+  has is refused with `InvalidParameter` and `parameter` `attachment`, and nothing is
+  deleted. An id past the last attachment was reported as a success (events, tasks,
+  notes, contacts) or returned the unchanged list (compose), and a missing or malformed
+  id could delete an attachment —
+  [compose](compose.md#delete-attachment), [messages](messages.md#delete-attachment),
+  [events](events.md#delete-attachment), [tasks](tasks.md#delete-attachment),
+  [notes](notes.md#delete-attachment), [contacts](contacts.md#delete-attachment)
 
 ### Version 3.5
 

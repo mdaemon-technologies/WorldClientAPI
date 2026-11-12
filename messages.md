@@ -2138,7 +2138,7 @@ Import a valid S/MIME public key to the contact with the from address listed.
 | `attachment` | number | Yes | Attachment ID |
 | `import` | string | Yes | Must be `key` |
 | `contacts_folder` | string | Yes | Contact folder ID, `full`, or `global` |
-| `guid` | string | No | Contact GUID to add key to (contacts can have multiple keys) |
+| `guid` | string | No | Contact GUID to add the key to (contacts can have multiple keys). The contact must be in `contacts_folder`; otherwise the request is refused with `Your request was invalid.` Without `guid`, a new contact is created for the message's sender |
 
 **Example Request**
 
@@ -2313,7 +2313,7 @@ Delete a single attachment from a message. When an attachment is deleted, the me
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | number | Yes | Message ID |
-| `attachment` | number | Yes | Attachment ID |
+| `attachment` | number | Yes | Attachment ID, the `id` of one of the message's attachments; the first is 0 |
 
 **Example Request**
 
@@ -2344,9 +2344,17 @@ DELETE /WorldClientAPI/messages/{folder_id}/message/{message_id}/attachment/{att
 
 ```json
 {
-  "error": string
+  "error": string,
+  "parameter": string
 }
 ```
+
+| Field | Description |
+|-------|-------------|
+| `error` | `InvalidParameter` when `id` is not a message, or `attachment` is missing, is not a whole number, or is not the id of one of the message's attachments; otherwise the reason |
+| `parameter` | With `InvalidParameter`, the parameter that was refused: `id` or `attachment` |
+
+Nothing is deleted when the request fails.
 
 ---
 

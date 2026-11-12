@@ -72,12 +72,16 @@
             "name": string,
             "mime_type": string,
             "size": number, // bytes
-            "id": number
+            "id": number // position among the note's files, starting at 1; renumbered after a delete, and may have gaps
         }
     ],
-    "permissions": {
+    "permissions": { // the user's rights in the note's folder, not per note; can_edit means write and delete
+        "can_create": boolean,
+        "can_insert": boolean,
+        "can_delete": boolean,
         "can_edit": boolean,
-        "can_delete": boolean
+        "can_read": boolean,
+        "can_write": boolean
     }
 }
 ```
@@ -275,6 +279,7 @@ or
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
+| id | number | note_id |
 | download | number | attachment_id (deprecated) |
 
 **Responses**
@@ -284,6 +289,8 @@ or
 Download begins.
 
 *failure*
+
+The folder is checked first, and a failure there comes back as JSON before any download starts: `{"error": "InvalidParameter", "parameter": "folder"}` when the folder does not exist or is not a notes folder, or `{"error": "InadequatePermissions"}` without `can_read`. Without `id` the request is not a download: it is answered as [All Notes](#all-notes). Otherwise:
 
 - `401 Unauthorized`
 - `404 Not Found`
@@ -325,8 +332,17 @@ or
 
 *success (existing note)*
 
+The files are added to the note at once, and the reply is the note's whole attachment list:
+
 ```json
-[ ... ] // array of attachment objects
+[
+    {
+        "name": string,
+        "mime_type": string,
+        "size": number, // bytes
+        "id": number // position, as in Single Note
+    }
+]
 ```
 
 *success (new note - unsaved)*
@@ -337,12 +353,14 @@ or
         "mime_type": string,
         "name": string,
         "size": number, // bytes
-        "temp": string // temporary file name on the server
+        "temp": string // temporary file name on the server; it can be used once
     }
 ]
 ```
 
 When the note is sent to the server, the attachments will be added to the note.
+
+One request can carry several files. A saved note needs `can_edit` on the folder (write and delete); a new note needs `can_insert`.
 
 *failure*
 
@@ -351,6 +369,10 @@ When the note is sent to the server, the attachments will be added to the note.
     "error": string // error_message
 }
 ```
+
+`error` is a message in the user's language when the user lacks the right, or a file is larger than the size limit, has a blocked type or is refused by the virus scan. Otherwise it is `InternalError` (for example, a file with no name, or a note that cannot be read or saved). The first refused file fails the whole request: nothing is added to a saved note, and for a new note the files before it are not returned.
+
+A request with no file part returns `{}` for a new note, and `InternalError` for a saved note.
 
 **Example Request**
 
@@ -492,6 +514,8 @@ copy={copy_to_this_folder_id}
 
 Adds the attachments from a message to a new note. When the note is saved, include the attachments list, and they will be included in the new note.
 
+This works only with `new=1`. Sent for a saved note, it attaches nothing and the reply is an error. The user needs read access to the mail folder.
+
 **Parameters**
 
 | Parameter | Type | Description |
@@ -532,6 +556,19 @@ or
 }
 ```
 
+`parameter` is `mail_folder_id` when it is missing, names no folder, or names a folder that is not a mail folder, and `message_id` when that is missing or `0`.
+
+or
+
+```json
+{
+    "error": "InvalidParameter",
+    "parameter": "message_id"
+}
+```
+
+when the mail folder has no message with that id.
+
 or
 
 ```json
@@ -539,6 +576,27 @@ or
     "error": "InadequatePermissions"
 }
 ```
+
+*partial*
+
+When some of the message's attachments are refused, the reply is an object instead of an array. It names the first refusal and lists the attachments that were attached.
+
+```json
+{
+    "error": string,
+    "error_message": string, // the reason, written for the user, when the server has one; not always present
+    "attachments": [ // the attachments that were attached, as in the success response; may be empty
+        {
+            "name": string,
+            "size": number,
+            "mime_type": string,
+            "temp": string
+        }
+    ]
+}
+```
+
+`error` is `Oversized` (larger than the size limit), `ContentBlocked` (a blocked file type), otherwise `UploadRefused` (for example, removed by the virus scan).
 
 **Example Request**
 
@@ -577,7 +635,7 @@ message_id={number}
 | color | number | No | Color code |
 | contacts | string | No | Comma delimited list |
 | categories | string | No | Comma delimited list |
-| attachments | string | No | URI encoded attachments array (returned by upload requests with new=1) |
+| attachments | array or string | No | The objects returned by Upload Attachment or Attach Message Attachments with `new=1`, as a JSON array or as that array in a JSON string. Each `temp` can be used once. An entry whose `temp` is empty, 32 characters or longer, or contains `\ / : * ? " < > \|` is skipped. |
 | top | number | No | Position |
 | left | number | No | Position |
 | height | number | No | Size |
@@ -722,7 +780,7 @@ DELETE /WorldClientAPI/notes/{folder_id}/note/ids?session={session_id}&id={note_
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | id | number | note_id |
-| attachment | number | attachment_id |
+| attachment | number | attachment_id, the `id` of one of the note's attachments; the first is 1 |
 
 **Responses**
 
@@ -730,17 +788,37 @@ DELETE /WorldClientAPI/notes/{folder_id}/note/ids?session={session_id}&id={note_
 
 ```json
 {
-    "attachments": [ ... ] // array of remaining attachments
+    "success": true,
+    "attachments": [ // the note's remaining attachments
+        {
+            "name": string,
+            "mime_type": string,
+            "size": number,
+            "id": number
+        }
+    ]
 }
 ```
+
+Those after the deleted attachment move down a place, so their `id`s change. Needs `can_edit` on the folder (write and delete).
 
 *failure*
 
 ```json
 {
-    "error": string // error_message
+    "error": string,
+    "parameter": string,
+    "error_message": string
 }
 ```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| error | string | `InvalidParameter` when `attachment` is missing, is not a whole number, or is not the id of one of the note's attachments; otherwise the reason |
+| parameter | string | The parameter the error is about, when there is one; `attachment` with `InvalidParameter` |
+| error_message | string | When the note has no attachment with that id, the reason, written for the user |
+
+Nothing is deleted when the request fails.
 
 **Example Request**
 

@@ -42,8 +42,8 @@
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| route | string | `compose` |
-| session | string | `{session_id}` |
+| route | string | `compose`. Sent only in the query-parameter form; the path form (`/WorldClientAPI/compose/...`) names the route in the path |
+| session | string | `{session_id}`, unless it is sent in an `Authorization: Bearer {session_id}` header (see [Home](README.md)) |
 
 ---
 
@@ -486,10 +486,12 @@ GET /WorldClientAPI/compose/draft/{message_id}?session={session_id}
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| new | number | `1` (or use `id` instead) |
-| id | number | `{compose_id}` (or use `new` instead) |
+| new | number | `1`: start a new message with the documents attached (or use `id` instead) |
+| id | number | `{compose_id}` of an open compose to add the documents to (or use `new` instead) |
 | folder | number | The id of the documents folder where the documents are located |
 | attach_document | number | `{document_id}` - comma delimited list of documents to attach |
+
+A document id that names no document in `folder` is skipped, and the request still succeeds: `attachments` lists what was attached. A document whose name another attachment already has is listed as `name(n).ext`.
 
 **Success Response**
 
@@ -535,6 +537,8 @@ GET /WorldClientAPI/compose/draft/{message_id}?session={session_id}
 | permissions.can_edit_default_signature | boolean | Whether user can edit default signature |
 | permissions.can_defer_delivery | boolean | Whether user can defer delivery |
 
+With `id`, the response describes the compose as it is saved. It also carries `to`, `cc`, `bcc`, `subject`, `confirm_delivery`, `confirm_read`, `urgent`, `deferred_delivery` and, when set, `rpost`, as in [Open Draft](#open-draft). `from` is the index of the compose's saved From address and `reply_to` its saved Reply-To; the Default From Address setting is not applied. When no compose has that `id`, nothing is attached, and the response has none of the compose's fields, only an empty `attachments` list.
+
 **Failure Response**
 
 ```json
@@ -544,14 +548,19 @@ GET /WorldClientAPI/compose/draft/{message_id}?session={session_id}
 }
 ```
 
-The folder id requested was not a documents folder, or `parameter: "attach_document"` if no such document id(s).
+| error | parameter | When |
+|-------|-----------|------|
+| InvalidParameter | id | `id` is not a positive number |
+| MissingParameter | folder | `attach_document` was sent without `folder` |
+| InvalidParameter | folder | `folder` is not a number, or is not the id of a documents folder |
+| InadequatePermissions | | The user may not read `folder` |
 
 **Example Request**
 
 ```http
 GET /WorldClientAPI?session={session_id}&route=compose&new=1&folder={documents_folder_id}&attach_document={document_id1,document_id2,etc.}
 
-GET /WorldClientAPI?session={session_id}&route=compose&id=1&folder={documents_folder_id}&attach_document={document_id1,document_id2,etc.}
+GET /WorldClientAPI?session={session_id}&route=compose&id={compose_id}&folder={documents_folder_id}&attach_document={document_id1,document_id2,etc.}
 
 GET /WorldClientAPI/compose/new/attach_document/{documents_folder_id}/{document_id}?session={session_id}
 
@@ -683,7 +692,8 @@ GET /WorldClientAPI/compose/0/templates?session={session_id}
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | id | number | `{compose_id}` |
-| attachment | number | `{attachment_id}` |
+| attachment | number | `{attachment_id}`, the `id` of one of the compose's attachments; the first is 0. With `inline=1`, the image's Content-ID instead |
+| inline | number | `1` to download an inline image by its Content-ID. The `url` that [Upload Inline Image](#upload-inline-image) returns is this request |
 | download | number | `{attachment_id}` (deprecated) |
 
 **Success Response**
@@ -692,8 +702,9 @@ Download begins.
 
 **Failure Response**
 
-- `404 Not Found`
-- `500 Internal Server Error`
+- `{"error": "MissingParameter", "parameter": "id"}` when `id` is missing.
+- `{"error": "InvalidParameter", "parameter": "attachment"}` (or `"download"`) when, without `inline`, it is not a whole number of 0 or more.
+- `404 Not Found`, with no body, when the compose has no attachment with that id or Content-ID.
 
 **Example Request**
 
@@ -701,6 +712,8 @@ Download begins.
 GET /WorldClientAPI?session={session_id}&route=compose&id={compose_id}&attachment={attachment_id}
 
 GET /WorldClientAPI/compose/{compose_id}/attachment/{attachment_id}?session={session_id}
+
+GET /WorldClientAPI/compose/{compose_id}?session={session_id}&inline=1&attachment={content_id}
 ```
 
 ---
@@ -1018,8 +1031,8 @@ If a file is not attached, for example because the virus scan deleted it, the re
 
 | Field | Type | Description |
 |-------|------|-------------|
-| attachments | array | List of attachments |
-| attachments[].name | string | Attachment filename |
+| attachments | array | Every attachment in the compose after the upload, not only the files just sent. Inline images are not listed |
+| attachments[].name | string | Attachment filename. A name another attachment already has comes back as `name(n).ext` |
 | attachments[].size | number | Size in bytes |
 | attachments[].mime_type | string | MIME type |
 | attachments[].id | number | Attachment ID |
@@ -1031,6 +1044,8 @@ If a file is not attached, for example because the virus scan deleted it, the re
     "error": string
 }
 ```
+
+`error` is `InvalidParameter`, with `parameter: "id"`, when `id` is missing or is not a positive number.
 
 **Example Request**
 
@@ -1062,7 +1077,7 @@ Content-Type: text/plain
 
 ### Upload Inline Image
 
-Upload the image as `multipart/form-data` with the form field named `file` or `upload` (lower case) and a `filename`. The part's `Content-Type` must begin with `image/`; any other type returns `ContentBlocked`. A request with a file under an `Attachment` field is refused with `UploadRefused`, `parameter` names that field, and nothing in the request is attached; under any other name the part is not read as a file, and a request with no file in it returns `UploadRefused`. Send one image per request: the response carries the URL of the last image only. If the image is not attached, for example because the virus scan deleted it, the response has no `url` and `error` says why: the virus scan's message, or `UploadRefused`.
+Upload the image as `multipart/form-data` with the form field named `file` or `upload` (lower case) and a `filename`. The part's `Content-Type` must begin with `image/` in lower case (`Image/png` is refused); any other type, or none, returns `ContentBlocked`. A request with a file under an `Attachment` field is refused with `UploadRefused`, `parameter` names that field, and nothing in the request is attached; under any other name the part is not read as a file, and a request with no file in it returns `UploadRefused`. Send one image per request: the response carries the URL of the last image only. If the image is not attached, for example because the virus scan deleted it, the response has no `url` and `error` says why: the virus scan's message, or `UploadRefused`.
 
 **Parameters**
 
@@ -1071,19 +1086,21 @@ Upload the image as `multipart/form-data` with the form field named `file` or `u
 | id | number | `{compose_id}` |
 | attachment | number | `1` |
 | inline | number | `1` |
-| upload_inline | number | `1` (deprecated) |
+| upload_inline | number | `1` (deprecated): on its own, in place of `attachment` and `inline` |
 
 **Success Response**
 
 ```json
 {
-    "url": string
+    "url": string,
+    "location": string
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
-| url | string | Temporary URL to image |
+| url | string | Temporary URL to the image, a GET of [Download Attachment](#download-attachment) with `inline=1` and the image's Content-ID |
+| location | string | The same URL, for editors that read `location` |
 
 **Failure Response**
 
@@ -1092,6 +1109,8 @@ Upload the image as `multipart/form-data` with the form field named `file` or `u
     "error": string
 }
 ```
+
+`error` is `InvalidParameter`, with `parameter: "id"`, when `id` is missing or is not a positive number.
 
 **Example Request**
 
@@ -1105,7 +1124,13 @@ POST /WorldClientAPI/compose/{compose_id}/attachment/inline?session={session_id}
 
 ### Upload Signature Inline Image
 
-If the attachment mime type is not an image, this request will return an error.
+Upload the image as `multipart/form-data`, with a `filename`, under a field name the other uploads accept: one beginning with `Attachment`, or `file` or `upload` in lower case. Only the first file in the request is read; any other is ignored. An image whose name the user's signature images already have is saved as `name0.ext`, `name1.ext` and so on, and `url` names the saved file.
+
+The file name must end in `.jpg`, `.jpeg`, `.png`, `.gif` or `.bmp`; any other file is refused with `ContentBlocked`. An image the server cannot save is refused with `UploadRefused`. A refused upload has no `url`.
+
+An upload from a user who may not create signatures (`AllowUserCreatedSignatures`) is refused with `InadequatePermissions`, as saving signatures is. The image is virus scanned like every other upload; one the scan deletes is refused, and `error` carries the scan's reason.
+
+This route stores the image with the user's signatures, and its link is for a signature. An image for a message body is uploaded to the compose with [Upload Inline Image](#upload-inline-image); a link from this route is not converted when the message is sent. A compose `id` sent to this route is ignored.
 
 **Parameters**
 
@@ -1118,13 +1143,17 @@ If the attachment mime type is not an image, this request will return an error.
 
 ```json
 {
-    "url": string
+    "url": string,
+    "location": string
 }
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
 | url | string | Temporary URL to image |
+| location | string | The same URL, for editors that read `location` |
+
+The `url` is a GET that returns the image, or `404 Not Found` when there is no such image: `GET /WorldClientAPI/compose/attachment/signature?session={session_id}&sigimage={file_name}`, or in the query-parameter form `route=compose&attachment=1&signature=1&sigimage={file_name}`.
 
 **Failure Response**
 
@@ -1275,6 +1304,8 @@ PUT /WorldClientAPI/compose/0?session={session_id}
 | description | string | Template description |
 | html | string | HTML content |
 
+The list replaces every template the user has. It may hold at most 30 templates. Each template's `image`, `title`, `description` and `html` together may hold at most 256 KB (262,144 bytes) of UTF-8, measured as sent. Only those fields and `id` are stored; any other field is dropped.
+
 **Parameters**
 
 None
@@ -1294,6 +1325,23 @@ None
     "error": string
 }
 ```
+
+More than 30 templates, or a template over the size limit, is refused and nothing is saved:
+
+```json
+{
+    "error": "Oversized",
+    "parameter": "templates" | "html",
+    "id": number,
+    "limit": number
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| parameter | string | `templates` when there are too many, `html` when a template is too large |
+| id | number | The `id` of the first template that is too large (only with `html`) |
+| limit | number | The most templates, or the most bytes in one template |
 
 **Example Request**
 
@@ -1322,7 +1370,7 @@ PUT /WorldClientAPI/compose/0?session={session_id}
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | id | number | `{compose_id}` |
-| attachment | number | `{attachment_id}` |
+| attachment | number | `{attachment_id}`, the `id` of one of the compose's attachments; the first is 0 |
 
 **Success Response**
 
@@ -1351,9 +1399,19 @@ PUT /WorldClientAPI/compose/0?session={session_id}
 
 ```json
 {
-    "error": string
+    "error": string,
+    "parameter": string
 }
 ```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| error | string | `InvalidParameter` when `id` is missing or is not a positive number, or `attachment` is missing, is not a whole number, or is not the id of one of the compose's attachments |
+| parameter | string | The parameter that was refused: `id` or `attachment` |
+
+Nothing is deleted when the request fails.
+
+Inline images are not among the attachments this request counts: they have no `id`, and this request cannot remove them.
 
 **Example Request**
 
@@ -1407,7 +1465,7 @@ DELETE /WorldClientAPI/compose/{compose_id}/draft?session={session_id}
 | InadequatePermissions | The attempted action is not permitted on this message for this user |
 | InvalidRequest | There were invalid parameters in the request |
 | MissingParameter | There were parameters missing from the request |
-| InvalidAction | The requested action could not be completed on the item |
+| InternalError | The server could not complete the request, for example when the Drafts folder cannot be found |
 | UploadRefused | An upload was not accepted: no file was sent, a file was under a field name the request does not accept (`parameter` names it), or a file could not be stored |
 | ContentBlocked | The uploaded file type is not allowed for this request, such as a file that is not an image sent as an inline image |
 

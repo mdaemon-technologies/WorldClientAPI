@@ -717,7 +717,7 @@ When a new session is established, a fresh `csrf_token` is issued. Each token is
 
 ### Including the CSRF Token
 
-**Method 1 — Form hidden field:**
+**Method 1 — Form hidden field** (a form posted as `application/x-www-form-urlencoded` only):
 
 ```html
 <input type="hidden" name="CSRFToken" value="{csrf_token}" />
@@ -728,6 +728,14 @@ When a new session is established, a fresh `csrf_token` is issued. Each token is
 ```http
 X-CSRF-Token: {csrf_token}
 ```
+
+**Method 3 — Query string:**
+
+```http
+POST /WorldClientAPI/documents/{folder_id}?session={session_id}&CSRFToken={csrf_token}
+```
+
+The token is checked before a `multipart/form-data` body is read, so an upload form cannot use Method 1. Use Method 3, with the token URL-encoded, as in [Form Setup](uploads.md#form-setup), or Method 2.
 
 For `GET` or `OPTIONS` requests, the token is ignored.
 

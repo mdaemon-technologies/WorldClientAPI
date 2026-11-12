@@ -113,9 +113,12 @@ Manage calendar events, recurring events, external calendar links, and published
     }
   ],
   "permissions": {
-    "can_write": boolean,
+    "can_create": boolean,
+    "can_insert": boolean,
+    "can_delete": boolean,
     "can_edit": boolean,
-    "can_delete": boolean
+    "can_read": boolean,
+    "can_write": boolean
   }
 }
 ```
@@ -136,6 +139,8 @@ Manage calendar events, recurring events, external calendar links, and published
 | `categories` | string | Comma delimited list |
 | `reminder` | number | Remind number of minutes before the event |
 | `attachments.size` | number | Size in bytes |
+| `attachments.id` | number | The attachment's position among the event's files, starting at 1. Deleting an attachment renumbers the ones after it. A link attachment, or one with no file name, is not listed but keeps its place, so the numbers can have gaps. |
+| `permissions` | object | The user's rights in the event's folder, not per event. `can_edit` means write and delete. |
 
 **Failure Response**
 
@@ -359,6 +364,31 @@ Get the array of external calendar links attached to a given calendar.
 >
 > `pending` is additive - a client that ignores it still works, its calendar is
 > just refreshed one polling cycle later than before.
+
+> **Which links are fetched**
+>
+> The server only fetches a link that starts with `http://` or `https://` and
+> whose host resolves solely to public addresses. A link to a loopback,
+> private, link-local (including the cloud metadata address `169.254.169.254`)
+> or other reserved address is refused, and so is a public link that redirects
+> to one: every redirect is checked the same way, up to five. Adding or
+> changing such a link fails with the same error as a feed that cannot be
+> downloaded, and nothing is saved; a link saved before this check is reported
+> in `errors` on every import.
+>
+> An administrator can exempt intranet hosts at Main > Webmail Settings >
+> Calendar in Remote Administration, or in `WorldClient\Domains.ini`:
+>
+> ```ini
+> [Default:Settings]
+> ExternalCalendarAllowedHosts=calendar.intranet.example;10.1.2.3
+> ```
+>
+> Entries are host names or addresses, separated by `;` or `,`, matched exactly
+> (not case-sensitive) against the host written in the link, on any port. An
+> address entry matches only links written with that address, so a server that
+> users link to by both name and address needs both entries. The setting is
+> read from `[Default:Settings]` only.
 
 **Success Response**
 
@@ -619,6 +649,8 @@ Download begins.
 
 **Failure Response**
 
+The folder is checked first, and a failure there comes back as JSON before any download starts: `{"error": "InvalidParameter", "parameter": "folder"}` when the folder does not exist or is not a calendar, or `{"error": "InadequatePermissions"}` without `can_read`. Without `id` the request is not a download: it is answered as [All Events](#all-events). Otherwise:
+
 - `401 Unauthorized`
 - `404 Not Found`
 - `500 Internal Server Error`
@@ -687,22 +719,38 @@ GET /WorldClientAPI/events/{folder_id}/event/{event_id}/ical?session={session_id
 
 **Success Response**
 
+The reply is an array. For a saved event (`id`), the files are added to the event at once and the reply is the event's whole attachment list:
+
 ```json
-{
-  "attachments": [
-    {
-      "name": string,
-      "size": number,
-      "mime_type": string,
-      "temp": string
-    }
-  ]
-}
+[
+  {
+    "name": string,
+    "mime_type": string,
+    "size": number,
+    "id": number
+  }
+]
+```
+
+For a new event (`new=1`), the files are held on the server and the reply lists only the files just uploaded. Send them as `attachments` when you [create the event](#create-event).
+
+```json
+[
+  {
+    "name": string,
+    "size": number,
+    "temp": string,
+    "mime_type": string
+  }
+]
 ```
 
 | Field | Description |
 |-------|-------------|
-| `temp` | Temporary file name on the server |
+| `id` | The attachment's position, as in [Single Event](#single-event) |
+| `temp` | Temporary file name on the server; it can be used once |
+
+One request can carry several files. A saved event needs `can_edit` on the folder (write and delete); a new event needs `can_insert`.
 
 **Failure Response**
 
@@ -711,6 +759,10 @@ GET /WorldClientAPI/events/{folder_id}/event/{event_id}/ical?session={session_id
   "error": string
 }
 ```
+
+`error` is a message in the user's language when the user lacks the right, or a file is larger than the size limit, has a blocked type or is refused by the virus scan. Otherwise it is `InternalError` (for example, a file with no name, or an event that cannot be read or saved). The first refused file fails the whole request: nothing is added to a saved event, and for a new event the files before it are not returned.
+
+A request with no file part returns `{}`.
 
 **Example Request (Known Event)**
 
@@ -1137,6 +1189,8 @@ POST /WorldClientAPI/events/{folder_id}/external?session={session_id}
 
 Adds the attachments from a message to a new event. When the event is saved, include the attachments list, and they will be included in the new event.
 
+This works only with `new=1`. Sent for a saved event, it attaches nothing and the reply is `{}` or an error. The user needs read access to the mail folder.
+
 **Parameters**
 
 | Parameter | Type | Required | Description |
@@ -1175,9 +1229,22 @@ or
 ```json
 {
   "error": "MissingParameter",
-  "parameter": "mail_folder_id"
+  "parameter": string
 }
 ```
+
+`parameter` is `mail_folder_id` when it is missing, names no folder, or names a folder that is not a mail folder, and `message_id` when that is missing or `0`.
+
+or
+
+```json
+{
+  "error": "InvalidParameter",
+  "parameter": "message_id"
+}
+```
+
+when the mail folder has no message with that id.
 
 or
 
@@ -1186,6 +1253,31 @@ or
   "error": "InadequatePermissions"
 }
 ```
+
+**Partial Response**
+
+When some of the message's attachments are refused, the reply is an object instead of an array. It names the first refusal and lists the attachments that were attached.
+
+```json
+{
+  "error": string,
+  "error_message": string,
+  "attachments": [
+    {
+      "name": string,
+      "size": number,
+      "mime_type": string,
+      "temp": string
+    }
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `error` | `Oversized` (larger than the size limit), `ContentBlocked` (a blocked file type), otherwise `UploadRefused` (for example, removed by the virus scan) |
+| `error_message` | The reason, written for the user, when the server has one; not always present |
+| `attachments` | The attachments that were attached, as in the success response; may be empty |
 
 **Example Request**
 
@@ -1228,7 +1320,7 @@ message_id={message_id}
 | `all_day` | boolean | No | All day event |
 | `categories` | string | No | Comma delimited list |
 | `reminder` | number | No | Minutes before the event |
-| `attachments` | string | No | URI encoded JSON attachments array (returned by upload requests with new=1) |
+| `attachments` | array or string | No | The objects returned by Upload Attachment or Attach Message Attachments with `new=1`, as a JSON array or as that array in a JSON string. Each `temp` can be used once. An entry whose `temp` is empty, 32 characters or longer, or contains `\ / : * ? " < > \|` is skipped. |
 
 **Attendee Parameters (URL-encoded form):**
 
@@ -2019,25 +2111,43 @@ DELETE /WorldClientAPI/events/{folder_id}/schedule?session={session_id}
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `id` | number | Yes | Event ID |
-| `attachment` | number | Yes | Attachment ID |
+| `attachment` | number | Yes | Attachment ID, the `id` of one of the event's attachments; the first is 1 |
 
 **Success Response**
 
 ```json
 {
-  "attachments": []
+  "success": true,
+  "attachments": [
+    {
+      "name": string,
+      "mime_type": string,
+      "size": number,
+      "id": number
+    }
+  ]
 }
 ```
 
-> **Note:** Returns array of remaining attachments.
+`attachments` lists the event's remaining attachments. Those after the deleted one move down a place, so their `id`s change. Needs `can_edit` on the folder (write and delete).
 
 **Failure Response**
 
 ```json
 {
-  "error": string
+  "error": string,
+  "parameter": string,
+  "error_message": string
 }
 ```
+
+| Field | Description |
+|-------|-------------|
+| `error` | `InvalidParameter` when `attachment` is missing, is not a whole number, or is not the id of one of the event's attachments; otherwise the reason |
+| `parameter` | The parameter the error is about, when there is one; `attachment` with `InvalidParameter` |
+| `error_message` | When the event has no attachment with that id, the reason, written for the user |
+
+Nothing is deleted when the request fails.
 
 **Example Request**
 

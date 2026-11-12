@@ -396,7 +396,7 @@ This request handles multiple files at once.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `overwrite` | boolean | No | Overwrite existing file of the same name |
+| `overwrite` | boolean | No | Overwrite existing file of the same name. Needs write and delete access to the folder as well as insert, even when no file has the name; without them the upload is refused |
 
 If there's a name match and the `overwrite` flag is not passed, the file will have parentheses with a number added at the end of the name.
 
@@ -417,7 +417,17 @@ POST /WorldClientAPI/documents/{folder_id}?session={session_id}&overwrite=true
 ```json
 {
   "success": true,
-  "id": number
+  "documents": [
+    {
+      "id": number,
+      "description": string,
+      "file_name": string,
+      "size": number,
+      "modified": string,
+      "modified_by": string,
+      "mime_type": string
+    }
+  ]
 }
 ```
 
@@ -425,9 +435,17 @@ POST /WorldClientAPI/documents/{folder_id}?session={session_id}&overwrite=true
 
 ```json
 {
-  "error": string
+  "error": string,
+  "error_message": string,
+  "documents": [ ... ]
 }
 ```
+
+| Field | Description |
+|-------|-------------|
+| `documents` | The documents this request saved, in the order sent, with the fields of [Single Document](#single-document) except `permissions`. Each is listed under the name it was saved as, so a renamed file shows as `temp(1).txt`. A file refused for its size, its type or by the virus scan ends the request: the files before it are saved and listed, and the files after it are not tried. A file that cannot be written is skipped, and the rest are still tried. Empty when nothing was saved. |
+| `error` | `Oversized` (larger than the size limit), `ContentBlocked` (a blocked file type), otherwise `UploadRefused` (for example, no permission to add items to the folder, `overwrite` without permission to change them, or removed by the virus scan). `InternalError` when the request held no file the server took (see [Form Setup](uploads.md#form-setup)) |
+| `error_message` | The reason, written for the user, when the server has one; not always present |
 
 ---
 
@@ -533,7 +551,8 @@ PUT /WorldClientAPI/documents/{folder_id}/document/{document_id}?session={sessio
 
 ### Delete Document
 
-Delete one or more documents.
+Delete one or more documents. Every id is checked before any document is deleted: if one is not the id of a
+document in the folder, nothing is deleted and the request is refused with `InvalidParameter` for `id`.
 
 **Parameters**
 
@@ -567,7 +586,8 @@ DELETE /WorldClientAPI/documents/{folder_id}/document/ids?session={session_id}&i
 
 ```json
 {
-  "error": string
+  "error": string,
+  "parameter": string
 }
 ```
 

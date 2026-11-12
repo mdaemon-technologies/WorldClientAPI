@@ -20,18 +20,22 @@
 
 Some upload routes allow for multiple attachments. The example below uses the `documents` route, but other routes are available.
 
+A plain HTML form cannot send an `Authorization` header, so the session ID goes in the `action` URL. When CSRF tokens are on, the token goes there too, URL-encoded: the server checks it before it reads a `multipart/form-data` body, so a `CSRFToken` field inside the form is never seen and the request is refused with `403 Forbidden`. See [CSRF Token](authenticate.md#csrf-token).
+
 ```html
-<form enctype="multipart/form-data" method="post" multiple="multiple" action="/WorldClientAPI/documents/{folder_id}">
-  <input type="file" name="Attachment" />
+<form enctype="multipart/form-data" method="post" action="/WorldClientAPI/documents/{folder_id}?session={session_id}&CSRFToken={csrf_token}">
+  <input type="file" name="Attachment" multiple="multiple" />
 </form>
 ```
 
+A script (`fetch` or `XMLHttpRequest`) can send `Authorization: Bearer {session_id}` and `X-CSRF-Token: {csrf_token}` as headers instead.
+
 Each file is one part of a `multipart/form-data` request body:
 
-- The part's form field name begins with `Attachment` (for example `Attachment` or `Attachment:0`), except where a route says otherwise. `Attachments` is not a file field.
+- The part's form field name begins with `Attachment` (for example `Attachment` or `Attachment:0`). `file` and `upload` (lower case) are file fields too: every route takes them except [Compose Attachments](#compose-attachments), which refuses them, and the inline image route needs one of them. The name `Attachments` itself is not a file field, and a part under any other name is read as an ordinary form field.
 - The part has a non-empty `filename`. A part without one is ignored. Any path in the filename is removed.
 - In the part's `Content-Disposition` header, `name` comes before `filename`, as browsers and HTTP libraries write it.
-- The part's `Content-Type` is the file's MIME type.
+- The part's `Content-Type` is the file's MIME type. Compose keeps it for the attachment (taking the type from the extension when it is missing or `application/octet-stream`), and a PIM upload for a new item returns it as `mime_type` in the reply; for a saved item the reply lists each attachment's stored type instead. A download, and a document's `mime_type`, take the type from the file name's extension, not from this header.
 
 ---
 
@@ -48,7 +52,7 @@ Uploaded PIM attachments accept multiple files at once.
 
 **XMLHttpRequest Example**
 
-If using an `XMLHttpRequest` to upload files, the form field name must begin with `Attachment`:
+If using an `XMLHttpRequest` to upload files, use a form field name that begins with `Attachment`:
 
 ```javascript
 let data = new FormData();
@@ -71,6 +75,8 @@ xhr.send(data);
 xhr.open("POST", "/WorldClientAPI/contacts/personal/new/attachment");
 xhr.send(data);
 ```
+
+See Upload Attachment for [contacts](contacts.md#upload-attachment), [events](events.md#upload-attachment), [tasks](tasks.md#upload-attachment) and [notes](notes.md#upload-attachment) for the rights each needs and the responses.
 
 ---
 
