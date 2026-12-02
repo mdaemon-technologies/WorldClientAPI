@@ -219,7 +219,7 @@ If a user's password has expired, they can change it by entering their old passw
 | `old_password` | string | Yes | Current password |
 | `new_password` | string | Yes | New password |
 | `confirm_password` | string | Yes | New password confirmation |
-| `token` | string | Yes | Token from login attempt or 2FA verification |
+| `token` | string | Yes | Token from login attempt or 2FA verification. When the sign-in answered `TwoFactorAuthRequired`, this must be the token returned by `authenticate/2fa` (or the WebAuthn 2FA response) after the code is verified; the sign-in token is refused. |
 
 **Example Request**
 
@@ -258,6 +258,7 @@ The user must now login with the new password.
 | Status | Description |
 |--------|-------------|
 | 404 | Invalid request (no details provided for security) |
+| 400 | `TwoFactorAuthRequiredError`: two-factor authentication applies to this sign-in and no code has been verified for the token |
 
 ---
 
@@ -307,6 +308,7 @@ GET /WorldClientAPI?authenticate=2FA&user={user}&token={token}&send_code=1
 | `authenticate` | string | Yes | Must be `2FA` |
 | `user` | string | Yes | User email address |
 | `one_time_password` | string | Yes | 6-digit code from authenticator or email |
+| `method` | string | No | Which kind of code it is: `totp` (or `app`) for an authenticator's, `email` for an emailed one. When sign-in goes through MDAuthServer the code is checked only as this kind; without it, the code is taken as an emailed one while a code emailed for this token is still valid, and as an authenticator's otherwise. Otherwise it is ignored and the code is checked as either kind. |
 | `token` | string | Yes | Token from basic authentication response |
 | `remember_user` | boolean | No | Enable "remember me" |
 
